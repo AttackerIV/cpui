@@ -2,6 +2,70 @@
 
 All notable changes to CPUI are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The [versioning policy](https://cpui.io/guides/versioning/) defines breaking changes and how APIs are deprecated.
 
+## [0.4.0] - 2026-12-17
+
+Subtree `scale` and `translate`, frame timing and focus inspectors, richer text layout for right-to-left and wrapped text, a batch of widget and input fixes, and X11 windows that draw completely over `ssh -X`.
+
+### Added
+
+- `IconName` gains `Flask`, `FileTest`, `Checklist`, `Cherry`, `Hammer`, `Plug`, `PinOff`, `GitCommit`, `GitMerge`, `GitPullRequest`, `GitCompare`, `GitFork`, `FileDiff`, `FileSearch`, `PanelBottomCollapsed` and `PanelRightCollapsed`, drawn on the same 24×24 grid as the rest. (#499)
+- `Ui::profile_frames` times each frame as it routes input, builds and lays out the interface and paints it; `Ui::frame_times` hands back the last 120 frames, and `Ui::frame_trace` writes them as JSON for a profiler. Nothing is timed unless asked. (#481)
+- `Ui::inspect_focus` outlines the focused widget with its id, role and bounds, and `Ui::focus_history` lists the focus changes with whether Tab or Shift+Tab made them. It is off by default. (#480)
+- On Wayland, `AppControl::focus_window_with_token` raises a window through `xdg_activation_v1` on the token of the user's own action, and `Activation::activation_token` carries the token (`XDG_ACTIVATION_TOKEN`, or else `DESKTOP_STARTUP_ID`) of a launch that `SingleInstance` turned away, so a second launch brings the running window forward where it used to only flash in the task bar. The message a launch hands over changed, so a launch of this version does not reach an instance of an earlier one still running. (#468)
+- `installed_fonts()` can be read again with `refresh_installed_fonts()`, so fonts installed while the app runs appear without a restart. `FontFamily::aliases` holds the other names a family goes by, its localized family names and its PostScript name, and a font requested by any of them resolves. (#469)
+- macOS lists `SF Pro Rounded`, `SF Compact` and `New York` among the installed families. (#469)
+- Containers take `scale` and `translate` to zoom and pan a widget subtree while keeping layout, painting, pointer hit testing, drags, keyboard focus, IME, scrolling and accessibility in the transformed coordinates, and `Ui::subtree_scale` reports the active scale factor; text is rasterized at the scaled size, popups open in unscaled window coordinates anchored to the transformed trigger, and scroll areas and overlays ignore the methods on themselves. (#494)
+- `Ui::canvas` and `Ui::custom_area` take `track_pointer`, which asks for a frame on every move of the pointer over the area, so a hand cursor over a link, a crosshair or a readout under the pointer no longer goes stale; `Context::pointer_moved` is the check a host applies to each move. (#488)
+- `Frame::text_line_in` draws a byte range of a line shaped with all of it, so styled runs of one line keep the kerning, joined letters and bidirectional order that its neighbours give them, and parts drawn one after another meet where the whole places them. (#461)
+- `Frame::text_row`, `Frame::measure_row` and `Frame::selection_spans_row` draw, measure and highlight a row of a wrapped paragraph with the directions the rest of the paragraph gives its letters; `FontSystem::measure_row`, `FontSystem::caret_x_row` and `FontSystem::index_at_row` measure and hit test such a row before it is drawn. A paragraph longer than 4 KiB lays its rows out on their own rather than shaping all of it. (#461)
+- `Theme::switch_thumb_off` sets the switch thumb color when off, without changing the track or the on color. It defaults to white. (#472)
+- Buttons take `focusable_when_disabled` to stay reachable by keyboard and assistive technology while still reporting that they are disabled and rejecting activation. (#454)
+- Sliders and range sliders take `min_h` to provide a taller pointer target without enlarging the track or thumbs. Disabled sliders let pointer input pass through. (#448)
+- `Ui::description_list` shows read-only details as aligned labels and values, stacking them when they cannot fit side by side or when `vertical` is set. Values can be text or widgets, and assistive technology sees each label and value. (#436)
+- Plain text, headings and titles take `letter_spacing` to open up or tighten text while keeping wrapping, drawing and selection aligned. (#434)
+- Containers and `Style` take `box_shadow` to move a single outer shadow along both axes and expand or contract its shape independently of blur. (#430)
+- `Ui::avatar` takes `bg`, `bg_gradient`, and `text_color` to style its initials when it has no picture. (#427)
+- `Ui::overlay_for` follows a widget by identity, even when the overlay's place uses a rectangle adjusted from the widget's bounds. (#432)
+- `Ui::switch` takes `min_w` and `min_h` to enlarge its pointer target while keeping the track the same size and scrolling it into view on Tab. (#450)
+- Scroll areas expose their clipped viewport; dialogs, popovers, hover cards and floating panels pass the built-in viewport to `children_with_viewport`. (#451)
+- `Ui::focus_on_open` sets a custom dialog's initial focus without taking it back after Tab. (#453)
+- `Tooltip::focus_trigger` lets a tooltip stay by its label when a separate control has keyboard focus. (#455)
+
+### Fixed
+
+- On Linux, an X11 window whose server shares no memory, as one forwarded over `ssh -X` has, draws a 4K frame completely: it goes over the connection in bands that stay under the server's request limit, instead of one request too large for the server to take. (#496)
+- On Windows, `SingleInstance` no longer hangs when the instance is dropped while another launch is handing over, no longer leaves a thread behind when the instance does not answer, and takes launches that start together at once instead of one at a time with a 1 ms poll. (#457)
+- A font fallback asks the system only for characters that none of the fallback faces already open shows, and a font file that cannot be opened is not tried again, so text in a fallback font no longer pays a system lookup for every new character. (#471)
+- Double-clicking the widget that opens a dialog, sheet or drawer keeps it open: the second click lands on the scrim, and a scrim click that continues the double click which opened the dialog no longer dismisses it. (#489)
+- Dragging an item to the end of a scrollable list starts scrolling it from further off: a tall area's edge band grows with its height, and the area the item came from keeps scrolling once the pointer passes its edge. (#484)
+- A context menu opens up and to the left of the press when it would run past the window's bottom or right edge, so the pointer stays on the corner it was opened from. A popover that fits neither side of its anchor opens on the roomier one, and a menu, select or dropdown scrolls its body within that side's room instead of being pushed across its trigger. (#464)
+- On Windows, saving under a shorter name than the dialog was prefilled with returns just the chosen path, without the tail of the previous name as another segment. One file picked in a multiple-file dialog is returned the same way. (#476)
+- A word too wide for its row no longer splits right before a closing mark: closing punctuation, small kana and marks that sit on the character before them come down with the character they follow, so `）」` or `。` does not open the next row. (#466)
+- A variation selector, joiner or other default-ignorable character that a font does not map draws no glyph and takes no width, rather than becoming the font's blank glyph. (#458)
+- Touch taps no longer activate another control when the finger starts on one target and lifts on another. (#450)
+- A focused `TextInput` blinks its caret, showing it for 530 ms and hiding it for 530 ms while focus stays. Typing, moving the caret, selecting, pressing the input and IME composition show it at once and restart the shown half, so an idle input asks for a repaint only at the next change rather than every frame. (#474)
+- A window that loses focus shows no caret, and drops a press or drag it may never see the release of; nothing stays pressed when it returns. (#465)
+- A drag that leaves the window keeps the pointer, so drag selection and scrolling at an edge go on until the release, while nothing past the edge is hovered. (#465)
+- On Windows, the candidate window of Chinese and Japanese input methods opens under the caret from the first letter, not one line below it. (#449)
+- Clicking inside a focused `TextInput` while an IME composition is active no longer leaves the preedit underline at the old caret position; the composition is abandoned and the IME resets. (#462)
+- Undo, Redo, Backspace, Delete, Cut and Enter no longer execute inside a `TextInput` while the IME has an active composition. (#462)
+- The IME candidate window is not placed outside the viewport when the focused `TextInput` is scrolled out of its containing scroll area. (#463)
+- On Windows, switching the keyboard layout while a `TextInput` is focused now repositions the composition window even when the caret has not moved. (#463)
+- A right-to-left line in a `TextInput` is aligned at the input's right edge, as plain text is, and its caret and hit testing follow it; the selection tail of a newline no longer falls past the left edge. (#460)
+- A caret inside a multi-codepoint grapheme cluster is placed where the shaper places the cluster's edge, rather than partway through it. (#461)
+- Rows of a wrapped paragraph that mixes right-to-left and left-to-right text keep the order the whole paragraph gives their letters, so a bracket between letters that the break puts on different rows stays with them. Plain text and labels wrap, draw and hit test such rows alike. (#461)
+- Arabic letters keep their joined forms where a word is split across two runs of the same font, such as a colored or underlined part of a word; the runs are shaped as one line and measured as one. (#461)
+- `Ui::focus` ignores disabled targets even when called with an older response, without retrying when they are enabled. Keyboard-driven requests keep their focus ring, and delivering text to the new focus does not repeat app keyboard actions. (#447)
+- Tab and Shift+Tab scroll already-built widgets and rich-text links into view on the same keypress. They skip targets that cannot be revealed and adjust any scroll offset requested on that frame only as needed to show the focus. (#446)
+- An overlay anchored to a widget stays with it in the frame it scrolls, instead of lagging behind; scroll areas also no longer jump past either edge when a wheel glide reaches it. (#432)
+
+### Changed
+
+- On Windows, an unchanged frame from the app's animation clock or a timer no longer copies an opaque window to the system. System redraws still present, and the idle buffer can be released. (#428)
+- A partial redraw draws only the widgets and text rows that can reach what changed, instead of walking and clipping the rest of the tree once per changed part. Touching damage rectangles that share a whole edge merge into one. (#467)
+- On Linux, an unchanged frame is neither drawn nor presented on X11 or Wayland, rather than presenting every frame and marking the whole surface damaged on a transparent Wayland window. (#459)
+- An idle or hidden renderer releases the drawing buffers and oversized cache tables a peak frame grew, instead of keeping that memory for the window's life. (#470)
+
 ## [0.3.0] - 2026-12-12
 
 Headless UI testing, desktop integration, drag and drop between apps, and new guidance for accessible and large interfaces.
@@ -514,6 +578,7 @@ The first release.
 
 - Guides in English and Chinese, published at [cpui.io](https://cpui.io), and a runnable example for every public item.
 
+[0.4.0]: https://github.com/DEEIX-AI/cpui/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/DEEIX-AI/cpui/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/DEEIX-AI/cpui/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/DEEIX-AI/cpui/compare/v0.1.4...v0.2.0

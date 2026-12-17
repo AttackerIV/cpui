@@ -18,7 +18,7 @@ use crate::cache::{FastMap, Generations};
 use crate::text::antialias::{DesktopTextSettings, LcdFilter, Raster, Rendering, SubpixelOrder};
 use crate::text::antialias::{subpixel_mask, threshold};
 use crate::text::font::{Face, Fonts};
-use crate::text::line::{LineCache, LineCluster, ShapedLine, needs_shaping};
+use crate::text::line::{Direction, LineCache, LineCluster, ShapedLine, needs_line};
 use crate::text::punctuation::{PunctuationContext, contextual};
 use crate::text::shaper::{Settings, Shaper};
 use crate::text::squeeze::{self, Blank, Mark};
@@ -114,6 +114,10 @@ pub(crate) struct GlyphCache {
     pub(crate) shaper: Shaper,
     /// Shaped lines of complex text; see [`crate::text::line`].
     pub(crate) lines: LineCache,
+    /// Embedding levels of the paragraphs rows of text were shaped in.
+    pub(crate) bidi: crate::text::bidi::Bidi,
+    /// The levels of the row being shaped, kept to shape the next one without allocating.
+    pub(crate) row_levels: Vec<unicode_bidi::Level>,
     /// Shaped emoji sequences in new and old generations, at the last optical size used.
     sequences: [SequenceCache; 2],
     /// Cached because measuring [`heights`] may read outlines.
@@ -225,6 +229,8 @@ impl GlyphCache {
             advances: FastMap::default(),
             shaper: Shaper::default(),
             lines: Default::default(),
+            bidi: Default::default(),
+            row_levels: Vec::new(),
             sequences: Default::default(),
             metrics: RefCell::default(),
             blanks: FastMap::default(),
@@ -346,6 +352,19 @@ impl GlyphCache {
         self.measure_in((kind, style, size), text, 0..text.len())
     }
 
+    pub(crate) fn measure_line(
+        &mut self,
+        (kind, style, size): (FontKind, FontStyle, f32),
+        text: &str,
+        dir: Direction,
+    ) -> f32 {
+        if needs_line(text, style, dir) {
+            self.line(kind, style, size, text, Some(dir)).width
+        } else {
+            self.measure(kind, style, size, text)
+        }
+    }
+
     pub(crate) fn measure_in(
         &mut self,
         face: (FontKind, FontStyle, f32),
@@ -379,8 +398,8 @@ impl GlyphCache {
             last.line.clone()
         } else {
             // A slice needs shaping only where all of `text` does.
-            let line =
-                needs_shaping(text, face.1).then(|| self.line_in(face, text, (text, 0), None));
+            let line = needs_line(text, face.1, Direction::Ltr)
+                .then(|| self.line_in(face, text, (text, 0), None));
             let last = &mut self.last_text;
             last.text.clear();
             last.text.push_str(text);
@@ -395,7 +414,7 @@ impl GlyphCache {
             return Some(RangeLine::Alone(whole));
         }
         let slice = &text[range.clone()];
-        if !needs_shaping(slice, face.1) {
+        if !needs_line(slice, face.1, Direction::Ltr) {
             return None;
         }
         Some(RangeLine::Alone(self.line_in(
@@ -573,6 +592,7 @@ impl GlyphCache {
     pub(crate) fn new_frame(&mut self) {
         self.glyphs.new_frame();
         self.lines.new_frame();
+        self.bidi.new_frame();
     }
 
     /// Returns the metrics of `kind` at `size` logical pixels; see

@@ -42,7 +42,9 @@ Everything a pointer reaches is reached from the keyboard. Tab and Shift + Tab m
 widgets, and Enter or Space activates the one that has the focus. Radio buttons and toggle groups
 are a single Tab stop and move with the arrow keys. Escape closes a popup, and focus returns to
 what opened a dialog or a sheet when it closes. The focus ring shows only while the keyboard is
-in use.
+in use. When the next widget or rich-text link is outside a vertical scroll area's viewport but can
+be scrolled into view, Tab or Shift + Tab reveals it on that keypress. If the app also asks to scroll
+that frame, the requested offset is adjusted only as needed to show the new focus.
 
 ## 2. Naming what has no text
 
@@ -113,8 +115,16 @@ those while it has the focus. The [custom widgets](widgets.md) guide has a compl
 
 - `ui.focus(&response)` moves the keyboard to a widget, as an app does to the first field of a
   form or to the field with an error; `autofocus` does it for an input when it first appears.
+- `ui.focus_on_open(&response)` nominates the initial focus from inside a regular dialog. It is
+  considered once per opening and does not take focus back after the user moves it.
 - `tab_stop(false)` leaves a widget out of the Tab order while a press or `ui.focus` still
   reaches it. Use it sparingly: what Tab skips must be reachable another way, such as a shortcut.
+- For a temporarily unavailable button that users still need to find, use
+  `focusable_when_disabled(true)` and give the reason with `tooltip` or `aria_description`. It
+  remains disabled and cannot be activated; the tooltip can still open on keyboard focus.
+- To see where Tab and Shift+Tab go, `ui.inspect_focus(true)` outlines the focused widget with
+  its id, role and bounds, and `ui.focus_history()` lists the focus changes with what moved
+  focus. It is a development aid, off by default.
 - A shortcut that needs no focus belongs in the app's key bindings; see the
   [guide](guide.md#actions-and-key-bindings).
 

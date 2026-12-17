@@ -173,6 +173,28 @@ fn card(ui: &mut Ui<'_>, unread: u32) {
 }
 ```
 
+### 缩放和平移子树
+
+容器上的 `.scale(倍率)` 和 `.translate(x, y)` 围绕内容区左上角缩放和平移子组件，适用于节点编辑器、图表等由真实组件构成的缩放画布。容器自身的边框、背景和裁剪保留在父容器坐标系中，子组件的布局、绘制、命中测试、键盘焦点和无障碍边界均按变换后的坐标工作。绝对定位和固定定位的子组件保持无变换时与容器盒子的距离，再随其余子组件一起缩放和平移。指针位置和响应矩形仍采用窗口坐标，两者相减再除以 `ui.subtree_scale()` 即可得到自定义组件或画布内的局部坐标。文字按缩放后的尺寸光栅化，弹出层在未缩放的窗口坐标中锚定于变换后的触发器；滚动区和浮层本身忽略这两个方法（可在其内部放一个缩放容器，或在缩放容器内部放滚动区）。
+
+```rust
+use cpui::Ui;
+
+fn canvas(ui: &mut Ui<'_>, zoom: f32, pan: (f32, f32), gain: &mut f32) {
+    ui.stack()
+        .fill()
+        .overflow_hidden()
+        .scale(zoom)
+        .translate(pan.0, pan.1)
+        .children(|ui| {
+            ui.card().absolute().left(40).top(40).w(200).children(|ui| {
+                ui.heading("振荡器");
+                ui.slider(gain, 0.0..=1.0);
+            });
+        });
+}
+```
+
 ## 4. 文字
 
 文字按所在容器的宽度折行，断行遵循 Unicode 的断行规则：中日韩文字在字与字之间断开，其他文字在空格处和连字符后断开。`\n` 强制换行。没有固定宽度的容器随文字变窄，但不会窄于最长的词。
@@ -180,13 +202,14 @@ fn card(ui: &mut Ui<'_>, unread: u32) {
 泰文、老挝文、高棉文和缅甸文的词与词之间没有空格。`word-break` 功能使这些文字在词的边界处折行。该功能默认关闭，因为所需的词典会使程序增大约 1.1 MB。关闭时，这些文字在任意两个字符之间断开。
 
 ```toml
-cpui = { version = "0.3.0", features = ["word-break"] }
+cpui = { version = "0.4.0", features = ["word-break"] }
 ```
 
 - `ui.text(…).truncate()` 使文字保持单行，放不下时以“…”截短。表格行和定高的 `ui.list` 行中的文字默认截短。
 - `ui.text(…).line_clamp(3)` 使文字最多换成 3 行，文字未完时最后一行以“…”结尾，适合消息预览。`rich_text` 同样可以设置。与 `truncate` 不同，文字最窄仍不小于其中最长的词。
 - `ui.text(…).text_align(Align::Center)` 使每一行在文字组件内居中或右对齐。只有组件宽于文字时才有可见效果。
 - `ui.text(…).line_height(24)` 使每一行高 24 逻辑像素，字形在行内居中：一行高 24，换成三行高 72。不设时，行高等于字体本身的高度，换行的各行之间留有间距。`rich_text` 同样可以设置。
+- `ui.heading("PROJECT STATUS").letter_spacing(1)` 在文字缩放为 1 时为相邻排版单元增加 1 逻辑像素。负值使文字更紧凑，每处最多收紧相邻较窄单元步进宽度的一半；默认不加字距。字距参与测量和换行，不拆开字形簇或连写字母。
 - `ui.text(…).tabular_nums(true)` 使数字等宽，即字体的等宽数字，数字因此在一列中对齐，计时器走动时也不左右晃动。`rich_text`、其中的片段和容器同样可以设置；在设置了等宽数字的容器里，传 `false` 可保留字体原本的数字宽度。
 - 容器上的 `.text_sm()`、`.muted()`、`.text_color(…)`、`.text_size(…)` 作用于其中声明的文字和图标，除非它们另行设置。`.line_height(…)` 作用于其中的文字和富文本，标题和内置组件里的文字保留自己的行高：
 
@@ -297,6 +320,8 @@ fn suggestions(ui: &mut Ui<'_>, items: &[&str]) {
 
 需要从代码里滚动时，`ui.scroll_into_view(&response)` 把一个控件滚进可见区域，不改变焦点；`ui.scroll_to_row(&list, row)` 让列表显示指定的行，即使那一行离当前位置很远、还没有构建。两者都只滚动到刚好可见，并在当帧生效；列表设置了 `scroll_smooth()` 时，`scroll_to_row` 改为平滑滑动过去，在没有动效的窗口里仍然直接跳转。`ui.scroll_offset(&area)` 返回滚动区、列表、表格或输入框已经滚动的距离，`ui.set_scroll_offset(&area, 距离)` 滚动到指定距离，例如下次打开时回到用户上次看到的位置。`ui.scroll_metrics(&area)` 还给出可见部分和内容的总长度，用它的 `progress()` 可以让预览滚动到与旁边文字相同的比例位置。对表格和同时纵横滚动的区域，这些方法作用于纵向，横向用 `ui.scroll_offset_x`、`ui.set_scroll_offset_x` 和 `ui.scroll_metrics_x`。多行输入框和滚动区一样，可以用滚轮、触摸和滚动条滚动，光标移动时会回到光标处；设置 `no_wrap` 后还能横向滚动。用 `h_fill()` 或 `h(240)` 可以直接设定高度，不再按行数。
 
+`ui.scroll_viewport(&area)` 返回窗口逻辑坐标中的裁剪矩形，包含内容可以滚过的内边距；滚动容器的 `area.rect()` 则是未裁剪的布局矩形。
+
 聊天记录或日志的最新内容在末尾。在滚动区或列表上加 `.stick_to_end()`，它在末尾时就保持在末尾：末尾新增的内容始终可见；用户往回翻阅时停止跟随，翻回末尾后继续跟随。`ui.is_scrolled_to_end(&area)` 返回末尾是否可见，`ui.scroll_to_end(&area)` 滚动到末尾，例如做一个跳到最新内容的按钮。
 
 ```rust
@@ -345,13 +370,15 @@ fn gallery(ui: &mut Ui<'_>, photos: &[&str]) {
 
 矩形通常取自组件的 `Response::rect`。提示文字、弹出框、右键菜单和对话框都基于浮层实现，多数情况下应使用 `.tooltip(…)`、`ui.popover`、`ui.context_menu` 和 `ui.dialog`，而不是 `ui.overlay`。
 
+需要浮层跟随指定控件时，用 `ui.overlay_for(&response, place)`。即使 `place` 使用的是由 `response.rect()` 内缩得到的矩形，也会按控件 ID 跟随。`ui.overlay(place)` 接收独立位置，只能通过完全相同的矩形推断对应控件。
+
 ```rust
 use cpui::{Place, Ui};
 
 fn hint(ui: &mut Ui<'_>, visible: bool) {
     let help = ui.button("帮助").response();
     if visible {
-        let tip = ui.overlay(Place::Below(help.rect())).p(12).bg_surface();
+        let tip = ui.overlay_for(&help, Place::Below(help.rect())).p(12).bg_surface();
         tip.bordered().rounded_lg().children(|ui| {
             ui.text("按 F1 查看完整的帮助。");
         });
@@ -371,7 +398,8 @@ fn hint(ui: &mut Ui<'_>, visible: bool) {
 | `.rounded_t_md()`、`.rounded_t(半径)`，以及 `r`、`b`、`l`、`tl`、`tr`、`br`、`bl` 的同名方法 | 一侧（上、右、下、左）两个角或单个角，用上面的尺寸（`_sm`、`_md`、`_lg`、`_full`）或半径：标签页用 `.rounded_t_md()`，对话气泡用 `.rounded_lg().rounded_bl(0)` |
 | `.border(宽度, 颜色)`、`.bordered()` | 边框；`.bordered()` 为 1 像素宽、主题边框色 |
 | `.border_dashed()`、`.border_dotted()`、`.border_solid()` | 用虚线或圆点绘制边框，沿四边均匀分布，例如拖放区域的边框；或恢复为实线 |
-| `.shadow(模糊, 偏移, 颜色)`、`.shadow_sm()`、`.shadow_md()`、`.shadow_lg()` | 阴影；具名方法使用主题的阴影色 |
+| `.shadow(模糊, 偏移, 颜色)`、`.shadow_sm()`、`.shadow_md()`、`.shadow_lg()` | 纵向偏移的外阴影；具名方法使用主题的阴影色 |
+| `.box_shadow(BoxShadow::new(模糊, 颜色).offset(x, y).spread(扩张量))` | 设置一层外阴影，替换之前的阴影。`x` 为正向右，`y` 为正向下；`spread` 为正时在模糊前扩大投影轮廓，为负时缩小。阴影不改变布局、命中区域或滚动范围。 |
 | `.ring(宽度, 颜色)` | 边框外的一圈，用作焦点环 |
 | `.opacity(0–1)` | 容器及其全部内容的不透明度 |
 | `.overflow_hidden()` | 裁剪子组件超出容器范围的部分；容器有圆角时沿圆角裁剪。设置后，容器沿排列方向的尺寸与[滚动容器](#6-滚动)的规则相同 |

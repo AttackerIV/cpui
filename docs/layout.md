@@ -211,6 +211,37 @@ fn card(ui: &mut Ui<'_>, unread: u32) {
 }
 ```
 
+### Scaled and panned subtrees
+
+`.scale(factor)` and `.translate(x, y)` on a container zoom and pan its children around the
+container's content top-left corner, for widget-based canvases such as node editors or diagrams.
+The container's own box, border and clip stay in its parent's coordinates while its children are
+laid out, drawn, hit-tested, focused and described to assistive technology at the transformed
+coordinates. Absolute and pinned children keep the distances from the container's box that they
+would have without a transform, and then move and scale with the rest. Pointer positions and response rectangles stay in window coordinates; divide their
+difference by `ui.subtree_scale()` to get local coordinates inside a custom widget or canvas. Text
+is rasterized at the scaled size, popups open in unscaled window coordinates anchored to the
+transformed trigger, and scroll areas and overlays ignore the methods on themselves (place a scaled
+container inside one, or a scroll area inside a scaled container).
+
+```rust
+use cpui::Ui;
+
+fn canvas(ui: &mut Ui<'_>, zoom: f32, pan: (f32, f32), gain: &mut f32) {
+    ui.stack()
+        .fill()
+        .overflow_hidden()
+        .scale(zoom)
+        .translate(pan.0, pan.1)
+        .children(|ui| {
+            ui.card().absolute().left(40).top(40).w(200).children(|ui| {
+                ui.heading("Oscillator");
+                ui.slider(gain, 0.0..=1.0);
+            });
+        });
+}
+```
+
 ## 4. Text
 
 Text wraps to the width of its container according to the Unicode line-breaking rules: CJK text
@@ -222,7 +253,7 @@ breaks their lines at word boundaries. It is off by default because its dictiona
 1.1 MB to the program. Without it, such text breaks between any two characters.
 
 ```toml
-cpui = { version = "0.3.0", features = ["word-break"] }
+cpui = { version = "0.4.0", features = ["word-break"] }
 ```
 
 - `ui.text(…).truncate()` keeps the text on one line and truncates it with "…" when it does not
@@ -235,6 +266,10 @@ cpui = { version = "0.3.0", features = ["word-break"] }
 - `ui.text(…).line_height(24)` makes each line 24 logical pixels tall, with the glyphs centered
   in it: one line is 24 tall, and three wrapped lines 72. Without it, a line is as tall as the
   font, and wrapped lines leave room between them. `rich_text` takes it too.
+- `ui.heading("PROJECT STATUS").letter_spacing(1)` adds one logical pixel between text units at a
+  text scale of 1. Negative values tighten the text; the default adds nothing. Spacing changes
+  measurement and wrapping, not just drawing, and leaves clusters and connected letters intact.
+  At each gap, the text tightens by at most half the narrower unit's advance.
 - `ui.text(…).tabular_nums(true)` gives digits one width, the font's tabular figures, so that
   numbers line up in a column and a timer keeps still as it counts. `rich_text`, its runs and
   containers take it too, and `false` keeps the font's own digits inside a container that sets it.
@@ -388,6 +423,9 @@ input scrolls as an area does, by wheel, touch and its scrollbar, and back to th
 moves; with `no_wrap` it scrolls across too. Give it `h_fill()` or `h(240)` to set its height
 instead of rows.
 
+`ui.scroll_viewport(&area)` gives the clipped rectangle in window logical pixels, including
+padding that content can scroll through. A scroll container's `area.rect()` is its full layout box.
+
 A chat or a log reads from the newest line at the end. `.stick_to_end()` on a scroll area or a
 list keeps it at its end while it is there: lines added at the end stay in view, until the user
 scrolls away to read, and follow again once they scroll back. `ui.is_scrolled_to_end(&area)`
@@ -453,13 +491,17 @@ The rectangle usually comes from a widget's `Response::rect`. Tooltips, popovers
 and dialogs are built on overlays; in most cases, use `.tooltip(…)`, `ui.popover`,
 `ui.context_menu` and `ui.dialog` instead of `ui.overlay`.
 
+Use `ui.overlay_for(&response, place)` when the overlay follows a widget. It tracks that widget
+by ID, even if `place` uses a rectangle inset from `response.rect()`. `ui.overlay(place)` takes a
+standalone position; when given a rectangle, it can only infer a widget from an exact match.
+
 ```rust
 use cpui::{Place, Ui};
 
 fn hint(ui: &mut Ui<'_>, visible: bool) {
     let help = ui.button("Help").response();
     if visible {
-        let tip = ui.overlay(Place::Below(help.rect())).p(12).bg_surface();
+        let tip = ui.overlay_for(&help, Place::Below(help.rect())).p(12).bg_surface();
         tip.bordered().rounded_lg().children(|ui| {
             ui.text("Press F1 for the full help.");
         });
@@ -479,7 +521,8 @@ Containers also set their own appearance:
 | `.rounded_t_md()`, `.rounded_t(radius)`, and the same for `r`, `b`, `l`, `tl`, `tr`, `br` and `bl` | The corners of one side (top, right, bottom, left) or one corner, with the sizes above (`_sm`, `_md`, `_lg`, `_full`) or a radius: `.rounded_t_md()` for a tab, `.rounded_lg().rounded_bl(0)` for a speech bubble |
 | `.border(width, color)`, `.bordered()` | Border; `.bordered()` is 1 pixel wide in the theme's border color |
 | `.border_dashed()`, `.border_dotted()`, `.border_solid()` | Draws the border in dashes or round dots, spaced evenly around the edges, for example around a drop zone, or as one line again |
-| `.shadow(blur, offset, color)`, `.shadow_sm()`, `.shadow_md()`, `.shadow_lg()` | Shadow; the named sizes use the theme's shadow color |
+| `.shadow(blur, offset, color)`, `.shadow_sm()`, `.shadow_md()`, `.shadow_lg()` | Outer shadow with a vertical offset; named sizes use the theme's shadow color |
+| `.box_shadow(BoxShadow::new(blur, color).offset(x, y).spread(distance))` | One outer shadow, replacing any already set. Positive `x` moves it right, positive `y` down; positive `spread` grows the shape before blur, and negative `spread` shrinks it. The shadow does not affect layout, hit testing or scroll size. |
 | `.ring(width, color)` | A ring outside the border, used as a focus ring |
 | `.opacity(0–1)` | Opacity of the container and everything inside it |
 | `.overflow_hidden()` | Clips children that extend beyond the container's bounds, following its corner radius when rounded. Along its direction, it is then sized like a [scroll container](#6-scrolling) |

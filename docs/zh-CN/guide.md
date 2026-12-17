@@ -10,7 +10,7 @@ CPUI 需要 Rust 1.89 或更高版本。在项目的依赖中加入 CPUI：
 
 ```toml
 [dependencies]
-cpui = "0.3.0"
+cpui = "0.4.0"
 ```
 
 可选功能提供并非每个应用都需要的能力：
@@ -24,7 +24,7 @@ cpui = "0.3.0"
 
 ```toml
 [dependencies]
-cpui = { version = "0.3.0", features = ["jpeg", "i18n"] }
+cpui = { version = "0.4.0", features = ["jpeg", "i18n"] }
 ```
 
 ## 2. 第一个窗口
@@ -170,7 +170,7 @@ fn settings(ui: &mut Ui<'_>, volume: &mut f32, muted: &mut bool, look: &mut Appe
 | 按钮 | `button`，可设置 `primary`、`outline`、`ghost`、`danger`、`link`、`small`、`large`、`icon`、`loading` |
 | 复选框、单选框、开关、切换按钮 | `checkbox(&mut bool, …)`、`radio(&mut V, 值, …)`、把一组单选框作为带名称整体的 `radio_group(&mut V)`、`switch(&mut bool, …)`、`toggle(&mut bool, …)`、`toggle_group(&mut Option<V>)`、必须且只能选一项的 `segmented(&mut V)` |
 | 输入框 | `text_input(&mut String)`，可设置 `placeholder`、`multiline`、`autofocus`；`max_rows` 让多行输入框随内容增高，`h_fill` 让它占满剩余高度（编辑器就这样用），`no_wrap` 让每行不折行，`mono` 使用等宽字体，适合代码和日志 |
-| 数字框、滑块 | `number_input(&mut N, 范围)`、`slider(&mut N, 范围)`、`range_slider(&mut N, &mut N, 范围)`，`N` 可以是任意整数类型、`f32` 或 `f64` |
+| 数字框、滑块 | `number_input(&mut N, 范围)`、`slider(&mut N, 范围)`、`range_slider(&mut N, &mut N, 范围)`，`N` 可以是任意整数类型、`f32` 或 `f64`。两种滑块都可用 `min_h(40)` 加高命中区域，不改变轨道和拇指的尺寸 |
 | 选择框、标签页 | `select(&mut V, &[(值, 文字)])`、输入时筛选的 `combobox(&mut V, &[(值, 文字)])`、支持多选的 `multi_combobox(&mut Vec<V>, &[(值, 文字)])`、两者都可用 `creatable(&mut Option<String>)` 让用户输入新选项、`tabs(&mut V, &[(值, 文字)])`，打开的文件可用 `closable`，放不下时横向滚动 |
 | 日期和时间 | `calendar(&mut Option<Date>)`、`date_picker(&mut Option<Date>)`；选择日期范围用 `calendar_range(&mut Option<(Date, Date)>)`、`date_range_picker(&mut Option<(Date, Date)>)`；时间用 `time_input(&mut Option<Time>)`，支持 `min`、`max` 和以分钟计的 `step`，语言使用 12 小时制时按 12 小时输入 |
 | 导航 | `sidebar_item(&mut V, 值, …)`、`sidebar_label` |
@@ -178,6 +178,7 @@ fn settings(ui: &mut Ui<'_>, volume: &mut f32, muted: &mut bool, look: &mut Appe
 | 分页 | `pagination(&mut page, 页数)`，`siblings(n)` 设置当前页两侧显示几页，`simple()` 只显示当前页和总数 |
 | 步骤条 | `steps(current).children(…)` 里用 `item("账户")` 声明每一步，可设置 `description`、`icon`、`failed`；`current` 之前的步骤显示对勾，`vertical()` 让步骤竖排 |
 | 面包屑 | `breadcrumb().children(…)` 里用 `item("主页")` 声明返回上级的链接（用 `.clicked()` 读取点击），用 `current("收件箱")` 声明当前页面，放在最后 |
+| 描述列表 | `description_list().children(…)` 里用 `item("状态")` 声明项，用 `.text("已发货")` 给出文字值，或用 `.children(…)` 放置控件。文字按宽度折行；两列放不下时标签自动位于值上方，`vertical()` 始终采用上下布局。条目会增删或重排时，用 `list.key(id, \|list\| …)` 让焦点和状态留在对应条目 |
 | 可重排列表 | `reorderable(&mut [T], key)`，可设置 `row`、`gap`、`w_fill`：拖动或按 Alt 加方向键移动项 |
 | 状态 | `progress`（工作量未知时传 `None`）、`badge` 和 `alert`（二者都可用 `closable` 添加关闭按钮，`closed` 报告它被按下）、`spinner`、`kbd`、`empty`、`toast` |
 | 表单 | `field`，可设置 `description`、`error`、`required`；`form` |
@@ -188,6 +189,8 @@ fn settings(ui: &mut Ui<'_>, volume: &mut f32, muted: &mut bool, look: &mut Appe
 | 图片、图标 | `image`、`icon`；按钮、菜单项等组件的 `icon` 接受 `IconName` 或 `&Bitmap` |
 | 自定义绘制 | `canvas`、`custom_area` |
 | 容器 | `row`、`column`、`flow`、`grid`、`scroll`、`container`、`overlay`、`list` |
+
+用 `switch` 的 `min_w` 和 `min_h` 扩大开关的布局和命中范围，不改变轨道尺寸。没有可见标签时，用 `aria_label` 为开关提供无障碍名称。
 
 `disabled(true)` 停用组件。用于容器时，停用容器内的全部组件。单个选项的停用：下拉和组合框用 `disabled_options`，标签页用 `disabled_tabs`，日历和日期选择器用 `disabled_dates` 与 `disabled_weekdays`。
 
@@ -403,6 +406,10 @@ fn clear(ui: &mut Ui<'_>, items: &mut Vec<String>) {
 在菜单或弹出框中，`ui.submenu("Export").children(|ui| …)` 声明一行，在它旁边打开下一级菜单：悬停、点击，或按 →、回车、空格时打开。按 ← 或 Esc 关闭它，选中一项会关闭它所在的每一级菜单。指针经过其他行移向已打开的子菜单时，子菜单保持打开；在某一行上停留片刻，才会换成那一行。
 
 弹出层绘制在浮层中，位于界面其他内容之上，因此不会被所在容器裁剪。`ui.is_dialog_open(key)` 返回对话框是否打开，`ui.dialog_dismissed(key)` 返回用户是否在这一帧关闭了它（按 Esc、点击遮罩或点取消），区别于应用自己调用的 `close_dialog`。提示文字是每个组件都有的设置：`.tooltip("…")`。指针停留在组件上或键盘焦点在组件上时显示，按 Esc 关闭。它默认显示在组件下方，指针停留 100 毫秒后出现；`ui.tooltip_with(&response, "…").side(Side::Top).align(Align::Center).delay(Duration::from_millis(600))` 可以改到其他方位，并让它等得更久。在后面接 `.children(|ui| …)` 可以用自己声明的内容代替文字，例如标题下面加一行说明；文字仍然是辅助技术读到的内容。
+
+用 `tooltip_with(&label, text).focus_trigger(&control)` 让提示文字在控件获得键盘焦点时仍显示在标签旁。悬停仍由标签触发；除非控件已有显式说明，辅助技术会把提示文字读作该控件的说明。
+
+对话框、弹出框、悬停卡片和浮动面板可通过 `children_with_viewport(|ui, viewport| …)` 读取内置滚动区的裁剪矩形，直接与窗口逻辑坐标中的 `Response::rect()` 比较。内容可以滚过裁剪范围内的内边距。对话框标题随正文滚动，浮动面板的标题栏则在视口之外。首次测量前以及弹层自身或其父层淡出时，`viewport` 为 `None`。
 
 提示消息显示在窗口边缘。事件发生时调用一次 `ui.toast`，框架会使消息保持显示数秒。提示消息可以带一个触发动作的按钮（见第 10 节）：
 

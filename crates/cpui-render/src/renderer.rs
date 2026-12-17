@@ -191,6 +191,23 @@ impl FontSystem {
         self.0.borrow_mut().measure(kind, style, size, text)
     }
 
+    /// Measures one line of a paragraph of direction `dir`, as [`Frame::text_line`] draws it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use cpui_render::{Direction, Font, FontSet, FontSystem};
+    /// # fn main() -> Result<(), cpui_render::Error> {
+    /// let fonts = FontSystem::new(&FontSet::default())?;
+    /// let width = fonts.measure_line(Font::ui(14.0), "שלום 123", Direction::Rtl);
+    /// assert!(width > 0.0);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn measure_line(&self, font: Font, text: &str, dir: Direction) -> f32 {
+        self.0.borrow_mut().measure_line(font.parts(), text, dir)
+    }
+
     /// Returns the width of the byte `range` of `text` in logical pixels, measured as part of all
     /// of `text`, as [`Frame::measure_in`] does.
     ///
@@ -261,6 +278,110 @@ impl FontSystem {
     pub fn caret_x(&self, font: Font, text: &str, dir: Direction, index: usize) -> f32 {
         let (kind, style, size) = font.parts();
         self.0.borrow_mut().caret_x(kind, style, size, text, dir, index)
+    }
+
+    /// Measures the row `range` of the paragraph `text` in direction `dir`, as
+    /// [`Frame::measure_row`] does, for layout before drawing.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the range is out of bounds, reversed, or splits a character.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use cpui_render::{Direction, Font, FontSet, FontSystem};
+    ///
+    /// # fn main() -> Result<(), cpui_render::Error> {
+    /// let fonts = FontSystem::new(&FontSet::default())?;
+    /// let width = fonts.measure_row(Font::ui(14.0), "abc (def)", 4..9, Direction::Ltr);
+    /// assert!(width > 0.0);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn measure_row(
+        &self,
+        font: Font,
+        text: &str,
+        range: std::ops::Range<usize>,
+        dir: Direction,
+    ) -> f32 {
+        let (kind, style, size) = font.parts();
+        let row = self.0.borrow_mut().line_row((kind, style, size), text, range.clone(), dir);
+        match row {
+            Some(line) => line.width,
+            None => self.measure_line(font, &text[range], dir),
+        }
+    }
+
+    /// Returns the caret x before byte `index` of the paragraph `text`, from the left edge of its
+    /// row `range`, as [`Frame::text_row`] draws it and [`Self::caret_x`] places a whole line's.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use cpui_render::{Direction, Font, FontSet, FontSystem};
+    ///
+    /// # fn main() -> Result<(), cpui_render::Error> {
+    /// let fonts = FontSystem::new(&FontSet::default())?;
+    /// let font = Font::ui(14.0);
+    /// let x = fonts.caret_x_row(font, "abc (def)", 4..9, Direction::Ltr, 4);
+    /// assert_eq!(x, 0.0);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn caret_x_row(
+        &self,
+        font: Font,
+        text: &str,
+        range: std::ops::Range<usize>,
+        dir: Direction,
+        index: usize,
+    ) -> f32 {
+        let index = index.clamp(range.start, range.end);
+        let start = range.start;
+        let (kind, style, size) = font.parts();
+        let row = self.0.borrow_mut().line_row((kind, style, size), text, range.clone(), dir);
+        match row {
+            Some(line) => line.caret_x(&text[range], index - start),
+            None => {
+                self.0.borrow_mut().caret_x(kind, style, size, &text[range], dir, index - start)
+            }
+        }
+    }
+
+    /// Returns the byte of `text` whose caret is nearest `x` from the left edge of its row
+    /// `range`, cut to the row, as [`Self::index_at`] does for a whole line.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use cpui_render::{Direction, Font, FontSet, FontSystem};
+    ///
+    /// # fn main() -> Result<(), cpui_render::Error> {
+    /// let fonts = FontSystem::new(&FontSet::default())?;
+    /// let font = Font::ui(14.0);
+    /// let text = "abc (def)";
+    /// assert_eq!(fonts.index_at_row(font, text, 4..9, Direction::Ltr, -5.0), 4);
+    /// assert_eq!(fonts.index_at_row(font, text, 4..9, Direction::Ltr, 500.0), 9);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn index_at_row(
+        &self,
+        font: Font,
+        text: &str,
+        range: std::ops::Range<usize>,
+        dir: Direction,
+        x: f32,
+    ) -> usize {
+        let start = range.start;
+        let (kind, style, size) = font.parts();
+        let row = self.0.borrow_mut().line_row((kind, style, size), text, range.clone(), dir);
+        match row {
+            Some(line) => start + line.index_at(&text[range], x),
+            None => start + self.0.borrow_mut().index_at(kind, style, size, &text[range], dir, x),
+        }
     }
 
     /// Returns the byte index whose caret is nearest `x`, as [`Frame::index_at`] does, for hit
@@ -427,7 +548,9 @@ fn thread_count(threads: usize, pixels: usize) -> usize {
 }
 
 pub(crate) enum Target {
-    Window(Arc<Window>, Presenter),
+    /// Boxed: a presenter holds a platform connection, far more than an offscreen target, and
+    /// one renderer has exactly one.
+    Window(Arc<Window>, Box<Presenter>),
     Image(Images),
 }
 
@@ -551,7 +674,7 @@ impl Renderer {
         let presenter = Presenter::new(&window).map_err(Error::Surface)?;
         let scale = window.scale_factor() as f32;
         Ok(Self::with_target(
-            Target::Window(window, presenter),
+            Target::Window(window, Box::new(presenter)),
             fonts,
             scale,
             background,
@@ -912,15 +1035,25 @@ impl Renderer {
         }
     }
 
-    /// Marks all but the displayed buffer purgeable on Apple platforms, and elsewhere releases the
-    /// window buffers (except Wayland) until the next frame.
+    /// Releases the drawing buffers a peak frame grew, marks all but the displayed buffer purgeable
+    /// on Apple platforms, and elsewhere releases the window buffers (except Wayland) until the
+    /// next frame.
     ///
     /// Does nothing until enough time has passed since the last frame.
     pub fn make_idle_purgeable(&mut self) {
-        self.seam = Vec::new();
+        self.release_scratch();
         if let Target::Window(_, presenter) = &mut self.target {
             presenter.make_idle_purgeable();
         }
+    }
+
+    /// Releases the buffers a peak frame grew, which an idle or hidden renderer needs no longer.
+    fn release_scratch(&mut self) {
+        self.seam = Vec::new();
+        self.row = Vec::new();
+        self.wall_rects = Vec::new();
+        self.pending = Pending::default();
+        self.scratch = Scratch::default();
     }
 
     /// Returns and resets the count of presentation buffers whose content the system reclaimed
@@ -943,9 +1076,13 @@ impl Renderer {
 
     /// Sets whether the window is fully invisible (covered, minimized, or on another desktop).
     ///
-    /// Apple platforms then make the displayed buffer purgeable too. Do not draw while invisible,
-    /// and redraw as soon as it is visible, as the content may be gone. Does nothing offscreen.
+    /// The drawing buffers are released, and Apple platforms make the displayed buffer purgeable
+    /// too. Do not draw while invisible, and redraw as soon as it is visible, as the content may
+    /// be gone. Does nothing offscreen.
     pub fn set_occluded(&mut self, occluded: bool) {
+        if occluded {
+            self.release_scratch();
+        }
         if let Target::Window(_, presenter) = &mut self.target {
             self.stale |= presenter.set_occluded(occluded);
         }
@@ -1070,14 +1207,24 @@ impl Renderer {
     ///
     /// Returns `true` once drawn. Returns `false` without calling `paint` when no presentation
     /// buffer is free; retry at the next refresh, declaring damage, cover and base again.
-    pub fn draw(&mut self, mut user: impl FnMut(&mut Frame<'_>)) -> bool {
-        // Nothing changed and the image is retained: skip.
-        let retained = match &self.target {
-            Target::Window(_, presenter) => presenter.retains(),
-            Target::Image(_) => true,
-        };
-        let unchanged = self.damage.as_ref().is_some_and(|r| r.area() == 0);
-        if retained && unchanged && !self.stale {
+    pub fn draw(&mut self, user: impl FnMut(&mut Frame<'_>)) -> bool {
+        self.draw_frame(false, user)
+    }
+
+    /// Draws a frame. On Windows only an application frame may skip presenting an unchanged opaque
+    /// window. A system redraw must pass `false`, even if its update rect is already clear.
+    #[doc(hidden)]
+    pub fn draw_frame(&mut self, _app_frame: bool, mut user: impl FnMut(&mut Frame<'_>)) -> bool {
+        if !self.stale
+            && self.damage.as_ref().is_some_and(|r| r.area() == 0)
+            && match &self.target {
+                Target::Window(_, presenter) => presenter.retains(
+                    #[cfg(windows)]
+                    _app_frame,
+                ),
+                Target::Image(_) => true,
+            }
+        {
             (self.damage, self.cover, self.moved) = (None, None, None);
             self.base.clear();
             return true;

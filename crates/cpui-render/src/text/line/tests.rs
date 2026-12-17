@@ -64,6 +64,29 @@ fn hebrew_runs_right_to_left_inside_a_latin_line() {
 }
 
 #[test]
+fn a_row_keeps_the_order_its_paragraph_gives_it() {
+    let r = renderer();
+    let fonts = r.font_system();
+    // A row of a right-to-left paragraph: the bracket that opens the Latin word stays before it,
+    // as the whole paragraph places it. Shaped on its own, the row takes the paragraph's
+    // direction, and the bracket trails the word on its other side.
+    let text = "שלום abc (def)";
+    let dir = Direction::Rtl;
+    let row = text.find("(def)").unwrap()..text.len();
+    let (open, close) = (text.find('(').unwrap(), text.find(')').unwrap());
+    let in_context = |at| fonts.caret_x_row(FACE, text, row.clone(), dir, at);
+    assert!(in_context(open) < in_context(close));
+    let alone = |at: usize| fonts.caret_x(FACE, &text[row.clone()], dir, at - row.start);
+    assert!(alone(open) > alone(close));
+    // The row is as wide as it is drawn, and hit testing places its left edge at its first byte.
+    let width = fonts.measure_row(FACE, text, row.clone(), dir);
+    assert!((width - in_context(row.end)).abs() < 0.01);
+    assert_eq!(
+        fonts.index_at_row(FACE, text, row.clone(), dir, 0.0),
+        row.start
+    );
+}
+#[test]
 fn the_caret_starts_at_the_right_of_a_right_to_left_paragraph() {
     let r = renderer();
     let text = "אבג";
@@ -185,6 +208,38 @@ fn word_renderer(scale: f32) -> Renderer {
         ..FontSet::default()
     };
     Renderer::offscreen_with(400.0, 40.0, scale, Color::hex(0xffffff), &fonts).unwrap()
+}
+
+#[test]
+fn tracking_moves_the_drawn_glyphs_and_caret_edges_together() {
+    let mut renderer = word_renderer(1.0);
+    let fonts = renderer.font_system().clone();
+    let font = Font::ui(20.0);
+    let tracked = font.letter_spacing(3.0);
+    let regular = fonts.measure(font, "AV");
+    assert_eq!(fonts.measure(tracked, "AV"), regular + 3.0);
+    let tight = font.letter_spacing(-2.0);
+    assert_eq!(fonts.measure(tight, "AV"), regular - 2.0);
+    let first = fonts.measure(font, "A");
+    assert_eq!(fonts.measure(tracked, "A"), first);
+    for text in ["中文", "A\u{301}V", "A👩‍💻"] {
+        let width = fonts.measure(font, text);
+        assert_eq!(fonts.measure(tracked, text), width + 3.0, "{text}");
+    }
+    assert_eq!(fonts.measure(tracked, "بب"), fonts.measure(font, "بب"));
+
+    let edge = fonts.measure(font, "V") + 3.0;
+    assert_eq!(fonts.caret_x(tracked, "VV", Direction::Ltr, 1), edge);
+    let black = Color::hex(0);
+    renderer.draw(|frame| {
+        frame.text(tracked, (5.0, 27.0), "VV", black, frame.bounds());
+    });
+    let tracked_pixels = renderer.snapshot().unwrap().pixels.clone();
+    renderer.draw(|frame| {
+        frame.text(font, (5.0, 27.0), "V", black, frame.bounds());
+        frame.text(font, (5.0 + edge, 27.0), "V", black, frame.bounds());
+    });
+    assert!(renderer.snapshot().unwrap().pixels == tracked_pixels);
 }
 
 /// Only text with letters is shaped: it has to be as wide as text that is not.
