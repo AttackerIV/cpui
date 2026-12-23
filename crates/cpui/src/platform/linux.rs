@@ -545,7 +545,48 @@ fn request(x: &X11, target: Atom) -> Option<Vec<u8>> {
     }
 }
 
+fn wayland_session() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty())
+}
+
+fn wayland_paste(args: &[&str]) -> std::io::Result<Option<Vec<u8>>> {
+    use std::process::{Command, Stdio};
+    let output = Command::new("wl-paste")
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()?;
+    if output.status.success() {
+        Ok(Some(output.stdout))
+    } else {
+        Ok(None)
+    }
+}
+
+fn wayland_copy(mime: &str, data: &[u8]) -> bool {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let Ok(mut child) = Command::new("wl-copy")
+        .args(["--type", mime])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(data);
+    }
+    child.wait().is_ok_and(|status| status.success())
+}
+
 pub(crate) fn text() -> Option<String> {
+    if wayland_session() {
+        if let Ok(result) = wayland_paste(&["--no-newline"]) {
+            return result.map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        }
+    }
     let x = (*X.get_or_init(connect))?;
     match x.owned.lock().unwrap_or_else(PoisonError::into_inner).clone() {
         Some(Owned::Text(text)) => return Some(String::from_utf8_lossy(&text).into_owned()),
@@ -557,6 +598,11 @@ pub(crate) fn text() -> Option<String> {
 
 /// The clipboard's PNG image: ours while we own it with one, none while we own it with text.
 pub(crate) fn image() -> Option<Vec<u8>> {
+    if wayland_session() {
+        if let Ok(result) = wayland_paste(&["--type", "image/png"]) {
+            return result;
+        }
+    }
     let x = (*X.get_or_init(connect))?;
     match x.owned.lock().unwrap_or_else(PoisonError::into_inner).clone() {
         Some(Owned::Png(png)) => return Some(png.to_vec()),
@@ -567,10 +613,16 @@ pub(crate) fn image() -> Option<Vec<u8>> {
 }
 
 pub(crate) fn set_text(text: &str) {
+    if wayland_session() && wayland_copy("text/plain;charset=utf-8", text.as_bytes()) {
+        return;
+    }
     own(Owned::Text(Arc::from(text.as_bytes())));
 }
 
 pub(crate) fn set_image(png: &[u8]) {
+    if wayland_session() && wayland_copy("image/png", png) {
+        return;
+    }
     own(Owned::Png(Arc::from(png)));
 }
 
