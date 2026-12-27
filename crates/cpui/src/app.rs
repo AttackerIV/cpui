@@ -622,6 +622,10 @@ pub struct Options {
     pub maximized: bool,
     /// Keep above other windows. See [`Options::always_on_top`].
     pub always_on_top: bool,
+    /// Map at a fixed size so tiling Linux window managers float the window,
+    /// then restore size limits after the first frame callback.
+    /// See [`Options::float_on_open`].
+    pub float_on_open: bool,
     /// The system's title bar and border. See [`Options::decorations`].
     pub decorations: bool,
     /// Show what is behind the window where nothing is drawn. See [`Options::transparent`].
@@ -674,6 +678,7 @@ impl Default for Options {
             fullscreen: false,
             maximized: false,
             always_on_top: false,
+            float_on_open: false,
             decorations: true,
             transparent: false,
             click_through: false,
@@ -905,6 +910,17 @@ impl Options {
     #[must_use]
     pub fn always_on_top(mut self, always_on_top: bool) -> Options {
         self.always_on_top = always_on_top;
+        self
+    }
+
+    /// Maps a resizable Linux window with `min_size == max_size` so tiling
+    /// Wayland and X11 window managers float it on open, then restores
+    /// `min_size` and `max_size` after the first frame callback completes.
+    ///
+    /// Ignored on macOS, Windows, the web, mobile, and non-resizable windows.
+    #[must_use]
+    pub fn float_on_open(mut self, float_on_open: bool) -> Options {
+        self.float_on_open = float_on_open;
         self
     }
 

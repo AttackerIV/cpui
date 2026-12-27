@@ -190,6 +190,8 @@ pub(super) struct View {
     pub(super) visible: bool,
     /// Showing waits for a frame at the size the first one asked for.
     pub(super) held: bool,
+    /// Lifecycle of the temporary fixed-size lock for [`Options::float_on_open`].
+    float_on_open: FloatOnOpen,
     /// Take the keyboard once shown.
     pub(super) focus_on_show: bool,
     /// Move to the middle before it first shows.
@@ -239,6 +241,53 @@ pub(super) struct View {
     /// Got input that may change app state: redraw the other windows too.
     pub(super) touched: bool,
     attention: Asked,
+}
+
+/// Lifecycle of the temporary `min_size == max_size` lock used by
+/// [`Options::float_on_open`] so tiling Linux window managers float the window
+/// on map before restoring its configured size limits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FloatOnOpen {
+    /// Initial map still locked at the opening size.
+    Fixed,
+    /// First frame was presented (arming Wayland's `wl_surface.frame` callback);
+    /// waiting for the post-callback redraw before unlocking.
+    Owed,
+    /// Inactive or already unlocked.
+    Done,
+}
+
+impl FloatOnOpen {
+    fn initial(options: &Options) -> Self {
+        let linux_desktop = !MOBILE
+            && cfg!(all(
+                unix,
+                not(any(target_vendor = "apple", target_os = "android"))
+            ));
+        if linux_desktop && options.float_on_open && options.resizable {
+            Self::Fixed
+        } else {
+            Self::Done
+        }
+    }
+
+    fn after_frame(&mut self, shown: bool, drawn: bool) -> bool {
+        if *self == Self::Fixed && shown && drawn {
+            *self = Self::Owed;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn take_release(&mut self) -> bool {
+        if *self == Self::Owed {
+            *self = Self::Done;
+            true
+        } else {
+            false
+        }
+    }
 }
 
 /// The attention a window asked the system for, so that asking again every frame does not
@@ -299,6 +348,7 @@ impl View {
         // A maximized window is not moved to the middle.
         let center =
             desktop && options.centered && options.position.is_none() && !options.fills_screen();
+        let float_on_open = FloatOnOpen::initial(&options);
         View {
             key,
             decorations: options.decorations,
@@ -318,6 +368,7 @@ impl View {
             hidden,
             visible: !hidden,
             held: false,
+            float_on_open,
             focus_on_show: false,
             center,
             maximize_button: None,
@@ -432,11 +483,16 @@ impl View {
             .with_visible(false)
             .with_theme(window_theme(self.appearance))
             .with_window_level(window_level(options.always_on_top));
-        if let Some((w, h)) = options.min_size {
-            attributes = attributes.with_min_inner_size(LogicalSize::new(w, h));
-        }
-        if let Some((w, h)) = options.max_size {
-            attributes = attributes.with_max_inner_size(LogicalSize::new(w, h));
+        if self.float_on_open == FloatOnOpen::Fixed {
+            let fixed = LogicalSize::new(options.size.0, options.size.1);
+            attributes = attributes.with_min_inner_size(fixed).with_max_inner_size(fixed);
+        } else {
+            if let Some((w, h)) = options.min_size {
+                attributes = attributes.with_min_inner_size(LogicalSize::new(w, h));
+            }
+            if let Some((w, h)) = options.max_size {
+                attributes = attributes.with_max_inner_size(LogicalSize::new(w, h));
+            }
         }
         // A window with a sizing frame fills the screen once it has the frame, to come back to it.
         if !self.has_sizing_frame(transparent) {
@@ -585,6 +641,17 @@ impl View {
         if self.minimized || !self.visible {
             return None;
         }
+        if self.float_on_open.take_release() {
+            // Clear the temporary max ceiling first so restoring `min_size`
+            // never transiently leaves `min > max`.
+            surface.window.set_max_inner_size::<LogicalSize<f32>>(None);
+            surface
+                .window
+                .set_min_inner_size(self.options.min_size.map(|(w, h)| LogicalSize::new(w, h)));
+            if let Some((w, h)) = self.options.max_size {
+                surface.window.set_max_inner_size(Some(LogicalSize::new(w, h)));
+            }
+        }
         if startup {
             shared.mark("first frame started");
         }
@@ -652,6 +719,9 @@ impl View {
             if startup {
                 shared.mark("window shown");
             }
+        }
+        if self.float_on_open.after_frame(self.shown, output.drawn) {
+            window.request_redraw();
         }
         if output.cursor != self.cursor {
             if self.edge.is_none() {
@@ -1779,5 +1849,19 @@ mod tests {
             assert_eq!(frame_interval(rate), sixty);
         }
         assert_eq!(frame_interval(Some(120_000)), Duration::from_micros(8_333));
+    }
+
+    #[test]
+    fn float_on_open_waits_until_shown_and_drawn_before_releasing() {
+        let mut state = FloatOnOpen::Fixed;
+        assert!(!state.take_release());
+        assert!(!state.after_frame(false, true));
+        assert!(!state.after_frame(true, false));
+        assert!(state.after_frame(true, true));
+        assert_eq!(state, FloatOnOpen::Owed);
+        assert!(!state.after_frame(true, true));
+        assert!(state.take_release());
+        assert_eq!(state, FloatOnOpen::Done);
+        assert!(!state.take_release());
     }
 }
